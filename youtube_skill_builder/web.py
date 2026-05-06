@@ -600,7 +600,16 @@ def _skill_entry_diagnostic(skill_name: str, prompt: str, entry: dict[str, Any])
     ]
     if parse_error:
         parts.append(f"parse_error: {parse_error}")
+    if _looks_like_html(raw_text):
+        parts.append(
+            "endpoint_hint: response looks like HTML, check model base_url points to an OpenAI-compatible API endpoint (usually ending with /v1)"
+        )
     return "; ".join(parts)
+
+
+def _looks_like_html(text: str) -> bool:
+    lower = text.lower()
+    return "<!doctype html" in lower or "<html" in lower
 
 
 def _one_line(text: str) -> str:
