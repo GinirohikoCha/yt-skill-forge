@@ -70,8 +70,6 @@ copy config\model.json.example config\model.json
 }
 ```
 
-`config/model.json` 已加入 `.gitignore`，不会被提交。
-
 ## 启动网页工作台
 
 Windows：
