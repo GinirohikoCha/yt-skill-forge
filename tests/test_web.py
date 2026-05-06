@@ -9,6 +9,7 @@ from youtube_skill_builder.skill_writer import SkillWriter
 import youtube_skill_builder.web as web_module
 from youtube_skill_builder.web import (
     create_app,
+    generate_skill_entry,
     regenerate_skill_entry,
     fallback_skill_entry,
     parse_skill_entry_response,
@@ -424,6 +425,21 @@ def test_regenerate_skill_entry_fills_missing_generated_fields(tmp_path: Path):
     assert "Start with `references/index.md`" in skill
 
 
+def test_regenerate_skill_entry_rejects_missing_generated_description(tmp_path: Path):
+    make_skill(tmp_path)
+
+    with pytest.raises(ValueError, match="Generated Skill description is missing"):
+        regenerate_skill_entry(
+            tmp_path,
+            "agent-series",
+            "游戏关卡方法论",
+            generator=lambda context, prompt: {
+                "description": "",
+                "usage": "先读 references/index.md。",
+            },
+        )
+
+
 def test_fallback_skill_entry_does_not_copy_user_prompt_into_description(tmp_path: Path):
     skill_dir = make_skill(tmp_path)
     manifest = json.loads((skill_dir / "manifest.json").read_text(encoding="utf-8"))
@@ -434,6 +450,29 @@ def test_fallback_skill_entry_does_not_copy_user_prompt_into_description(tmp_pat
     assert "游戏关卡方法论" not in entry["description"]
     assert "Planning Agents" in entry["description"] or "Agent Series" in entry["description"]
     assert "Core Ideas" not in entry["description"]
+
+
+def test_generate_skill_entry_surfaces_model_failures(tmp_path: Path, monkeypatch):
+    config_path = tmp_path / "model.json"
+    config_path.write_text(
+        """{
+  "provider": "openai-compatible",
+  "api_key": "test-key",
+  "base_url": "https://api.example.com/v1",
+  "model": "gpt-5.5",
+  "api_type": "chat_completions"
+}
+""",
+        encoding="utf-8",
+    )
+
+    def broken_client(config):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(web_module, "_openai_client_from_config", broken_client)
+
+    with pytest.raises(RuntimeError, match="boom"):
+        generate_skill_entry("Skill name: demo\nDisplay title: Demo", "偏向方法论", config_path)
 
 
 def test_parse_skill_entry_response_accepts_json_code_fences():
@@ -476,6 +515,25 @@ def test_regenerate_skill_entry_api_uses_prompt_and_returns_skill(tmp_path: Path
     skill = (tmp_path / "agent-series" / "SKILL.md").read_text(encoding="utf-8")
     assert "Use when extracting decision rules from agent planning lessons." in skill
     assert "优先阅读总结中的方法论和误用风险。" in skill
+
+
+def test_regenerate_skill_entry_api_reports_model_failure(tmp_path: Path, monkeypatch):
+    make_skill(tmp_path)
+
+    def fake_generate(context, prompt, config_path):
+        raise RuntimeError("model returned no usable description")
+
+    monkeypatch.setattr(web_module, "generate_skill_entry", fake_generate)
+    client = TestClient(create_app(tmp_path))
+
+    response = client.post(
+        "/api/skills/agent-series/regenerate-entry",
+        json={"prompt": "游戏关卡方法论"},
+    )
+
+    assert response.status_code == 502
+    assert "Skill entry generation failed" in response.json()["detail"]
+    assert "model returned no usable description" in response.json()["detail"]
 
 
 def test_build_api_runs_add_flow_and_refreshes_skill_list(tmp_path: Path, monkeypatch):

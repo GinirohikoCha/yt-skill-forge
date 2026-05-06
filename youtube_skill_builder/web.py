@@ -176,6 +176,11 @@ def create_app(
             raise HTTPException(status_code=404, detail="Skill not found") from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(
+                status_code=502,
+                detail=f"Skill entry generation failed: {exc}",
+            ) from exc
         return no_cache_json({"ok": True, "skill": detail})
 
     @app.post("/api/build")
@@ -400,9 +405,10 @@ def regenerate_skill_entry(
     entry = (generator or generate_skill_entry)(context, prompt)
     description = str(entry.get("description") or "").strip()
     usage = str(entry.get("usage") or "").strip()
-    if not description or not usage:
+    if not description:
+        raise ValueError("Generated Skill description is missing")
+    if not usage:
         fallback = fallback_skill_entry(context, prompt)
-        description = description or fallback["description"]
         usage = usage or fallback["usage"]
     manifest["skill_description"] = _one_line(description)
     manifest["skill_usage"] = usage
@@ -440,30 +446,27 @@ def generate_skill_entry(
     config = load_model_config(config_path)
     if not config.enabled:
         return fallback_skill_entry(context, prompt)
-    try:
-        client = _openai_client_from_config(config)
-        response = client.chat.completions.create(
-            model=config.model,
-            messages=[
-                {
-                    "role": "system",
-                    "content": SKILL_ENTRY_SYSTEM_PROMPT,
-                },
-                {
-                    "role": "user",
-                    "content": "\n\n".join(
-                        [
-                            f"用户引导提示词：{prompt.strip() or '无'}",
-                            "当前 Skill 内容：",
-                            context,
-                        ]
-                    ),
-                },
-            ],
-        )
-        return parse_skill_entry_response(_chat_response_text(response))
-    except Exception:
-        return fallback_skill_entry(context, prompt)
+    client = _openai_client_from_config(config)
+    response = client.chat.completions.create(
+        model=config.model,
+        messages=[
+            {
+                "role": "system",
+                "content": SKILL_ENTRY_SYSTEM_PROMPT,
+            },
+            {
+                "role": "user",
+                "content": "\n\n".join(
+                    [
+                        f"用户引导提示词：{prompt.strip() or '无'}",
+                        "当前 Skill 内容：",
+                        context,
+                    ]
+                ),
+            },
+        ],
+    )
+    return parse_skill_entry_response(_chat_response_text(response))
 
 
 def parse_skill_entry_response(text: str) -> dict[str, str]:
