@@ -1,0 +1,17 @@
+.idea/
+.pytest_cache/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+node_modules/
+package.json
+package-lock.json
+
+config/model.json
+config/apimart.json
+
+output/
+demo_output/
+demo_config/
+docs/
