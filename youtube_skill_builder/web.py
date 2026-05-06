@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import shutil
 from pathlib import Path
 from typing import Any
@@ -20,6 +21,9 @@ from youtube_skill_builder.skill_writer import (
     render_skill,
     write_text,
 )
+
+
+logger = logging.getLogger(__name__)
 
 
 class BuildRequest(BaseModel):
@@ -406,7 +410,9 @@ def regenerate_skill_entry(
     description = str(entry.get("description") or "").strip()
     usage = str(entry.get("usage") or "").strip()
     if not description:
-        raise ValueError("Generated Skill description is missing")
+        diagnostic = _skill_entry_diagnostic(skill_name, prompt, entry)
+        logger.warning("Skill entry generation missing description: %s", diagnostic)
+        raise ValueError(f"Generated Skill description is missing ({diagnostic})")
     if not usage:
         fallback = fallback_skill_entry(context, prompt)
         usage = usage or fallback["usage"]
@@ -471,19 +477,27 @@ def generate_skill_entry(
 
 def parse_skill_entry_response(text: str) -> dict[str, str]:
     repaired = repair_mojibake(text).strip()
+    parse_error = ""
+    data: dict[str, Any]
     if repaired.startswith("```"):
         repaired = repaired.strip("`")
         if repaired.lower().startswith("json"):
             repaired = repaired[4:].strip()
     try:
         data = json.loads(repaired)
-    except json.JSONDecodeError:
+    except json.JSONDecodeError as exc:
+        parse_error = str(exc)
         description = _extract_section(repaired, "description")
         usage = _extract_section(repaired, "usage")
         data = {"description": description, "usage": usage}
+    description = _first_present(data, ["description", "描述", "skill_description"])
+    usage = _first_present(data, ["usage", "使用方法", "用法", "skill_usage"])
     return {
-        "description": _one_line(str(data.get("description") or "")),
-        "usage": str(data.get("usage") or "").strip(),
+        "description": _one_line(str(description or "")),
+        "usage": str(usage or "").strip(),
+        "raw_text": repaired,
+        "parse_error": parse_error,
+        "parsed_keys": ", ".join(str(key) for key in data.keys()),
     }
 
 
@@ -561,6 +575,32 @@ def _extract_section(text: str, name: str) -> str:
         if sep_index > 0:
             return tail[:sep_index].strip()
     return tail.strip()
+
+
+def _first_present(data: dict[str, Any], keys: list[str]) -> Any:
+    for key in keys:
+        value = data.get(key)
+        if value:
+            return value
+    return ""
+
+
+def _skill_entry_diagnostic(skill_name: str, prompt: str, entry: dict[str, Any]) -> str:
+    keys = str(entry.get("parsed_keys") or ", ".join(str(key) for key in entry.keys()) or "none")
+    raw_text = str(entry.get("raw_text") or "")
+    raw_preview = _one_line(raw_text)[:500] if raw_text else "<empty>"
+    parse_error = str(entry.get("parse_error") or "")
+    parts = [
+        f"skill={skill_name}",
+        f"prompt_chars={len(prompt.strip())}",
+        f"parsed keys: {keys}",
+        f"description_chars={len(str(entry.get('description') or '').strip())}",
+        f"usage_chars={len(str(entry.get('usage') or '').strip())}",
+        f"raw_preview={raw_preview}",
+    ]
+    if parse_error:
+        parts.append(f"parse_error: {parse_error}")
+    return "; ".join(parts)
 
 
 def _one_line(text: str) -> str:

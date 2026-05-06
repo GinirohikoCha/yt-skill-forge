@@ -1,4 +1,5 @@
 import json
+import logging
 from pathlib import Path
 
 import pytest
@@ -428,7 +429,7 @@ def test_regenerate_skill_entry_fills_missing_generated_fields(tmp_path: Path):
 def test_regenerate_skill_entry_rejects_missing_generated_description(tmp_path: Path):
     make_skill(tmp_path)
 
-    with pytest.raises(ValueError, match="Generated Skill description is missing"):
+    with pytest.raises(ValueError, match="Generated Skill description is missing") as exc:
         regenerate_skill_entry(
             tmp_path,
             "agent-series",
@@ -438,6 +439,8 @@ def test_regenerate_skill_entry_rejects_missing_generated_description(tmp_path: 
                 "usage": "先读 references/index.md。",
             },
         )
+    assert "parsed keys: description, usage" in str(exc.value)
+    assert "raw_preview=" in str(exc.value)
 
 
 def test_fallback_skill_entry_does_not_copy_user_prompt_into_description(tmp_path: Path):
@@ -485,10 +488,46 @@ def test_parse_skill_entry_response_accepts_json_code_fences():
 ```"""
     )
 
-    assert entry == {
-        "description": "Use when learning reusable planning patterns.",
-        "usage": "先读 references/index.md，再查相关视频总结。",
-    }
+    assert entry["description"] == "Use when learning reusable planning patterns."
+    assert entry["usage"] == "先读 references/index.md，再查相关视频总结。"
+    assert entry["parsed_keys"] == "description, usage"
+
+
+def test_parse_skill_entry_response_accepts_chinese_json_keys():
+    entry = parse_skill_entry_response(
+        """{
+  "描述": "Use when applying level-design methodology from the Boss Keys notes.",
+  "使用方法": "先读 references/index.md，再按问题打开对应视频总结。"
+}"""
+    )
+
+    assert entry["description"] == "Use when applying level-design methodology from the Boss Keys notes."
+    assert entry["usage"] == "先读 references/index.md，再按问题打开对应视频总结。"
+    assert entry["parsed_keys"] == "描述, 使用方法"
+
+
+def test_regenerate_skill_entry_logs_missing_description(caplog, tmp_path: Path):
+    make_skill(tmp_path)
+
+    with caplog.at_level(logging.WARNING, logger="youtube_skill_builder.web"):
+        with pytest.raises(ValueError):
+            regenerate_skill_entry(
+                tmp_path,
+                "agent-series",
+                "游戏关卡方法论",
+                generator=lambda context, prompt: {
+                    "description": "",
+                    "usage": "先读 references/index.md。",
+                    "raw_text": '{"usage":"先读 references/index.md。"}',
+                    "parse_error": "",
+                },
+            )
+
+    message = caplog.text
+    assert "Skill entry generation missing description" in message
+    assert "skill=agent-series" in message
+    assert "prompt_chars=7" in message
+    assert "raw_preview=" in message
 
 
 def test_regenerate_skill_entry_api_uses_prompt_and_returns_skill(tmp_path: Path, monkeypatch):
